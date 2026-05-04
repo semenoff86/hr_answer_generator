@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Генератор отклика на вакансию</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="header">
+    <h1 class="title">Генератор отклика</h1>
+    <p class="subtitle">Короткий текст для отклика на вакансию через нейросеть (Proxy API)</p>
+  </header>
+
+  <main class="layout">
+    <section class="card form-card">
+      <form id="gen-form" class="form" novalidate>
+        <label class="field">
+          <span class="label">Резюме <span class="req">*</span></span>
+          <textarea
+            id="resume"
+            name="resume"
+            rows="8"
+            placeholder="Вставьте текст резюме..."
+            required
+          ></textarea>
+        </label>
+
+        <label class="field">
+          <span class="label">Описание вакансии <span class="req">*</span></span>
+          <textarea
+            id="vacancy"
+            name="vacancy"
+            rows="8"
+            placeholder="Вставьте описание вакансии..."
+            required
+          ></textarea>
+        </label>
+
+        <label class="field">
+          <span class="label">Тон отклика</span>
+          <select id="tone" name="tone" class="select">
+            <option value="деловой">Деловой</option>
+            <option value="дружелюбный">Дружелюбный</option>
+            <option value="дерзкий">Дерзкий</option>
+            <option value="короткий">Короткий</option>
+          </select>
+        </label>
+
+        <p id="form-error" class="msg msg-error hidden" role="alert"></p>
+
+        <button type="submit" id="btn-generate" class="btn btn-primary">
+          <span class="btn-label">Сгенерировать отклик</span>
+          <span class="btn-spinner hidden" aria-hidden="true"></span>
+        </button>
+      </form>
+    </section>
+
+    <section class="card result-card">
+      <div class="result-head">
+        <h2 class="result-title">Готовый отклик</h2>
+        <button type="button" id="btn-copy" class="btn btn-secondary" disabled>
+          Скопировать отклик
+        </button>
+      </div>
+      <p id="toast" class="toast hidden" role="status" aria-live="polite">Скопировано</p>
+      <div id="result" class="result" aria-live="polite">
+        <p class="placeholder">Здесь появится сгенерированный текст после нажатия кнопки.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Локально: <code>http://127.0.0.1:5000</code></span>
+  </footer>
+
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
