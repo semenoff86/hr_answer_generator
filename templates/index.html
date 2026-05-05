@@ -61,9 +61,14 @@
     <section class="card result-card">
       <div class="result-head">
         <h2 class="result-title">Готовый отклик</h2>
-        <button type="button" id="btn-copy" class="btn btn-secondary" disabled>
-          Скопировать отклик
-        </button>
+        <div class="result-actions">
+          <button type="button" id="btn-improve" class="btn btn-secondary" disabled>
+            Улучшить отклик
+          </button>
+          <button type="button" id="btn-copy" class="btn btn-secondary" disabled>
+            Скопировать отклик
+          </button>
+        </div>
       </div>
       <p id="toast" class="toast hidden" role="status" aria-live="polite">Скопировано</p>
       <div id="result" class="result" aria-live="polite">

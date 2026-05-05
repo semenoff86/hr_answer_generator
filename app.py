@@ -32,6 +32,78 @@ def _build_user_prompt(resume: str, vacancy: str, tone: str) -> str:
     )
 
 
+def _call_proxy_api(messages: list[dict]) -> tuple[bool, str, int]:
+    """
+    Унифицированный вызов Proxy API.
+    Возвращает (ok, text_or_error, http_status).
+    """
+    api_key = os.environ.get("PROXY_API_KEY", "").strip()
+    if not api_key:
+        return (
+            False,
+            "Не задан PROXY_API_KEY. Создайте файл .env по образцу .env.example.",
+            500,
+        )
+
+    payload = {
+        "model": DEFAULT_MODEL,
+        "messages": messages,
+        "temperature": 0.7,
+    }
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    try:
+        resp = requests.post(
+            PROXY_API_URL,
+            json=payload,
+            headers=headers,
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.exceptions.Timeout:
+        return False, "Превышено время ожидания ответа (30 с). Попробуйте ещё раз.", 504
+    except requests.exceptions.RequestException as e:
+        return False, f"Ошибка сети: {e}", 502
+
+    if resp.status_code != 200:
+        return False, _extract_api_error(resp), resp.status_code
+
+    try:
+        body = resp.json()
+    except ValueError:
+        return False, "Некорректный JSON в ответе API.", 502
+
+    choices = body.get("choices") or []
+    if not choices:
+        return False, "Пустой ответ модели (нет choices).", 502
+
+    message = (choices[0] or {}).get("message") or {}
+    content = message.get("content")
+    if content is None:
+        return False, "В ответе нет текста сообщения.", 502
+
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "text":
+                parts.append(part.get("text", ""))
+            elif isinstance(part, str):
+                parts.append(part)
+        text = "\n".join(p for p in parts if p).strip()
+    else:
+        text = str(content).strip()
+
+    if not text:
+        return False, "Модель вернула пустой текст.", 502
+
+    # Убираем случайные markdown-обёртки ```...``` если модель их добавила
+    text = re.sub(r"^```(?:\w*)?\s*", "", text)
+    text = re.sub(r"\s*```$", "", text).strip()
+    return True, text, 200
+
+
 def _extract_api_error(response: requests.Response) -> str:
     """Пытается достать понятное сообщение об ошибке из ответа API."""
     try:
@@ -77,93 +149,61 @@ def generate():
     if not vacancy:
         return jsonify(ok=False, error="Заполните поле «Описание вакансии»."), 400
 
-    api_key = os.environ.get("PROXY_API_KEY", "").strip()
-    if not api_key:
-        return (
-            jsonify(
-                ok=False,
-                error="Не задан PROXY_API_KEY. Создайте файл .env по образцу .env.example.",
-            ),
-            500,
-        )
-
     user_content = _build_user_prompt(resume, vacancy, tone)
-
-    payload = {
-        "model": DEFAULT_MODEL,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "Ты опытный карьерный консультант. Пишешь отклики на русском языке, "
-                    "без воды, по делу, в заданном тоне."
-                ),
-            },
-            {"role": "user", "content": user_content},
-        ],
-        "temperature": 0.7,
-    }
-
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-
-    try:
-        resp = requests.post(
-            PROXY_API_URL,
-            json=payload,
-            headers=headers,
-            timeout=REQUEST_TIMEOUT,
-        )
-    except requests.exceptions.Timeout:
-        return (
-            jsonify(
-                ok=False,
-                error="Превышено время ожидания ответа (30 с). Попробуйте ещё раз.",
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Ты опытный карьерный консультант. Пишешь отклики на русском языке, "
+                "без воды, по делу, в заданном тоне."
             ),
-            504,
-        )
-    except requests.exceptions.RequestException as e:
-        return jsonify(ok=False, error=f"Ошибка сети: {e}"), 502
+        },
+        {"role": "user", "content": user_content},
+    ]
+    ok, text_or_error, status = _call_proxy_api(messages)
+    if not ok:
+        return jsonify(ok=False, error=text_or_error), status
+    return jsonify(ok=True, text=text_or_error)
 
-    if resp.status_code != 200:
-        return jsonify(ok=False, error=_extract_api_error(resp)), resp.status_code
 
-    try:
-        body = resp.json()
-    except ValueError:
-        return jsonify(ok=False, error="Некорректный JSON в ответе API."), 502
+@app.route("/improve", methods=["POST"])
+def improve():
+    """
+    Улучшает уже сгенерированный отклик по тем же входным данным.
+    Полезно для второго прохода перед отправкой работодателю.
+    """
+    if not request.is_json:
+        return jsonify(ok=False, error="Ожидается JSON (Content-Type: application/json)."), 400
 
-    choices = body.get("choices") or []
-    if not choices:
-        return jsonify(ok=False, error="Пустой ответ модели (нет choices)."), 502
+    data = request.get_json(silent=True) or {}
+    resume = (data.get("resume") or "").strip()
+    vacancy = (data.get("vacancy") or "").strip()
+    tone = (data.get("tone") or "деловой").strip()
+    draft = (data.get("draft") or "").strip()
 
-    message = (choices[0] or {}).get("message") or {}
-    content = message.get("content")
-    if content is None:
-        return jsonify(ok=False, error="В ответе нет текста сообщения."), 502
+    if not resume or not vacancy or not draft:
+        return jsonify(ok=False, error="Для улучшения нужен текст резюме, вакансии и черновик отклика."), 400
 
-    # Иногда content приходит списком (мультимодальные ответы) — склеиваем текстовые части
-    if isinstance(content, list):
-        parts = []
-        for part in content:
-            if isinstance(part, dict) and part.get("type") == "text":
-                parts.append(part.get("text", ""))
-            elif isinstance(part, str):
-                parts.append(part)
-        text = "\n".join(p for p in parts if p).strip()
-    else:
-        text = str(content).strip()
-
-    if not text:
-        return jsonify(ok=False, error="Модель вернула пустой текст."), 502
-
-    # Убираем случайные markdown-обёртки ```...``` если модель их добавила
-    text = re.sub(r"^```(?:\w*)?\s*", "", text)
-    text = re.sub(r"\s*```$", "", text).strip()
-
-    return jsonify(ok=True, text=text)
+    improve_prompt = (
+        "Улучши черновик отклика на вакансию.\n"
+        f"Резюме кандидата: {resume}\n"
+        f"Описание вакансии: {vacancy}\n"
+        f"Тон отклика: {tone}\n"
+        f"Черновик отклика: {draft}\n\n"
+        "Сделай версию сильнее: конкретнее, убедительнее и короче воды. "
+        "Оставь 3-5 предложений, русский язык."
+    )
+    messages = [
+        {
+            "role": "system",
+            "content": "Ты редактор карьерных писем. Улучшаешь текст без потери смысла и тона.",
+        },
+        {"role": "user", "content": improve_prompt},
+    ]
+    ok, text_or_error, status = _call_proxy_api(messages)
+    if not ok:
+        return jsonify(ok=False, error=text_or_error), status
+    return jsonify(ok=True, text=text_or_error)
 
 
 if __name__ == "__main__":

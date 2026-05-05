@@ -12,6 +12,7 @@
   const btnLabel = btnGenerate.querySelector(".btn-label");
   const btnSpinner = btnGenerate.querySelector(".btn-spinner");
   const resultEl = document.getElementById("result");
+  const btnImprove = document.getElementById("btn-improve");
   const btnCopy = document.getElementById("btn-copy");
   const toast = document.getElementById("toast");
 
@@ -40,11 +41,13 @@
       p.className = "placeholder";
       p.textContent = text;
       resultEl.appendChild(p);
+      btnImprove.disabled = true;
       btnCopy.disabled = true;
       lastText = "";
       return;
     }
     resultEl.textContent = text;
+    btnImprove.disabled = !text;
     btnCopy.disabled = !text;
     lastText = text;
   }
@@ -140,6 +143,55 @@
       } catch (e2) {
         showFormError("Не удалось скопировать текст в буфер обмена.");
       }
+    }
+  });
+
+  btnImprove.addEventListener("click", async function () {
+    clearFormError();
+    const resume = resumeEl.value.trim();
+    const vacancy = vacancyEl.value.trim();
+    const tone = toneEl.value;
+    const draft = lastText.trim();
+
+    if (!resume || !vacancy || !draft) {
+      showFormError("Чтобы улучшить отклик, заполните форму и сначала сгенерируйте текст.");
+      return;
+    }
+
+    btnImprove.disabled = true;
+    btnCopy.disabled = true;
+    renderResult("Улучшаем текст…", true);
+
+    try {
+      const res = await fetch("/improve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resume, vacancy, tone, draft }),
+      });
+
+      const data = await res.json().catch(function () {
+        return {};
+      });
+      if (!res.ok || data.ok === false) {
+        const errMsg = (data && data.error) || "Не удалось улучшить отклик.";
+        showFormError(errMsg);
+        renderResult("Ошибка при улучшении текста.", true);
+        return;
+      }
+
+      if (data.ok && typeof data.text === "string") {
+        renderResult(data.text, false);
+        showToast();
+      } else {
+        showFormError("Неожиданный формат ответа сервера.");
+        renderResult("Ошибка: некорректный ответ.", true);
+      }
+    } catch (err) {
+      showFormError("Сетевая ошибка: " + (err && err.message ? err.message : String(err)));
+      renderResult("Не удалось связаться с сервером.", true);
+    } finally {
+      btnImprove.disabled = !lastText;
+      btnCopy.disabled = !lastText;
     }
   });
 })();
